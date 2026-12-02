@@ -703,6 +703,7 @@ html.print-mode *, html.print-mode *::before, html.print-mode *::after{animation
       <option value="">Presets…</option>
     </select>
     <button class="btn" id="btn-cmdk" type="button" aria-label="Open the command palette (Ctrl+K)">Search <kbd>Ctrl K</kbd></button>
+    <button class="btn" id="btn-link" type="button" aria-label="Copy a link that reopens the tool with the current inputs">Copy link</button>
     <button class="btn" id="btn-export" type="button" aria-label="Export the current inputs and results as a CSV file">Export CSV</button>
     <button class="btn" id="btn-print" type="button" aria-label="Print a summary">Print</button>
     <button class="btn" id="btn-theme" type="button" aria-label="Toggle light / dark theme">☀ Light</button>
@@ -3218,11 +3219,20 @@ const App = (() => {
     const h = '#' + p.toString();
     if (h === lastHash) return;
     lastHash = h;
-    try { history.replaceState(null, '', h); } catch (e) { try { location.hash = h; } catch (_) { /* no URL access: state simply is not saved */ } }
+    // The address bar stays clean. The state is kept for a refresh of this tab, and "Copy link" builds a shareable URL from it.
+    try { sessionStorage.setItem('tle-state', h); } catch (e) { /* storage unavailable: state simply is not kept */ }
   }
+  /** Removes any #state from the address bar once it has been applied. */
+  function cleanUrl() {
+    if (!location.hash) return;
+    try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* e.g. some file:// setups: harmless */ }
+  }
+  /** Full link that reopens the tool with the current inputs. */
+  function shareLink() { return location.href.replace(/#.*$/, '') + lastHash; }
   /** Applies a hash to the controls. Returns the velocity mode to use, or null if there was nothing to read. */
   function readHash() {
-    const raw = location.hash.replace(/^#/, '');
+    let raw = location.hash.replace(/^#/, '');
+    if (!raw) { try { raw = (sessionStorage.getItem('tle-state') || '').replace(/^#/, ''); } catch (e) { raw = ''; } }
     if (!raw) return null;
     let p; try { p = new URLSearchParams(raw); } catch (e) { return null; }
     let any = false;
@@ -3467,13 +3477,14 @@ const App = (() => {
     window.addEventListener('resize', redrawPlot);
 
     // state from the URL hash (reload / shared link), otherwise the defaults already in the page
-    window.addEventListener('hashchange', () => { if (location.hash === lastHash) return; const vm = readHash(); if (vm) forceVelMode(vm); });
+    window.addEventListener('hashchange', () => { if (!location.hash) return; const vm = readHash(); if (vm) forceVelMode(vm); cleanUrl(); });
     const vm = readHash();
     if (vm) forceVelMode(vm); else update();
+    cleanUrl();
     FLASH_ON = true;
   }
 
-  return { init, update, setProbe, loadCase, loadMeasured, showTab, beforePrint, afterPrint, get model() { return model; }, get activeTab() { return activeTab; } };
+  return { init, update, setProbe, loadCase, loadMeasured, showTab, beforePrint, afterPrint, shareLink, get model() { return model; }, get activeTab() { return activeTab; } };
 })();
 
 App.init();
@@ -3694,6 +3705,19 @@ const FX = (() => {
       const el = (e.target instanceof Element) && e.target.closest(sel); if (el) fn(el);
     }, true);
     on('#btn-export', () => toast('Results exported as CSV', 'good'));
+    on('#btn-link', () => {
+      const url = App.shareLink();
+      const fallback = () => {
+        const ta = document.createElement('textarea');
+        ta.value = url; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;left:-999px;top:0;opacity:0';
+        document.body.appendChild(ta); ta.select();
+        let ok = false; try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+        ta.remove();
+        toast(ok ? 'Link to this setup copied' : 'Could not copy the link', ok ? 'good' : 'bad');
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(url).then(() => toast('Link to this setup copied', 'good'), fallback);
+      else fallback();
+    });
     on('#btn-reset', () => toast('Inputs reset to defaults'));
     on('[data-load]', (el) => toast('Load set to ' + el.textContent.trim()));
     on('[data-vfload]', () => toast('Test case loaded into the inputs', 'good'));
@@ -3829,6 +3853,7 @@ const FX = (() => {
     list.push({ label: 'Toggle light / dark theme', kind: 'Action', run: click('btn-theme') });
     list.push({ label: 'Reset inputs to defaults', kind: 'Action', run: click('btn-reset') });
     list.push({ label: 'Export results as CSV', kind: 'Action', run: click('btn-export') });
+    list.push({ label: 'Copy link to this setup', kind: 'Action', run: click('btn-link') });
     list.push({ label: 'Print summary', kind: 'Action', run: click('btn-print') });
     list.push({ label: 'Run all verification checks', kind: 'Action', run: () => { App.showTab('verification'); click('vf-run')(); } });
     const sel = document.getElementById('sel-preset');
